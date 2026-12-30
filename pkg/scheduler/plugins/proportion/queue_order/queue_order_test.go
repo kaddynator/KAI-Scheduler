@@ -5,6 +5,7 @@ package queue_order
 
 import (
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 
@@ -17,6 +18,7 @@ import (
 	"github.com/kai-scheduler/KAI-scheduler/pkg/scheduler/plugins/proportion/resource_share"
 	"github.com/kai-scheduler/KAI-scheduler/pkg/scheduler/plugins/subgrouporder"
 	"github.com/kai-scheduler/KAI-scheduler/pkg/scheduler/plugins/taskorder"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/utils/ptr"
 )
 
@@ -522,4 +524,26 @@ func TestGetQueueOrderResultPriorityInQuotaReclaimDisabledKeepsCurrentOrder(t *t
 	result := GetQueueOrderResult(lqueue, rqueue, lJob, rJob, nil, nil,
 		session.SubGroupOrderFn, taskOrderFn, nil, nil, false)
 	assert.Equal(t, lQueuePrioritized, result)
+}
+
+// Two queues that tie on every criterion must still be ordered one way, so that swapping them flips the result.
+// Queue creation timestamps have one-second resolution, so queues created together tie on creation time.
+func TestQueueOrderIsAntisymmetricForTiedQueues(t *testing.T) {
+	created := metav1.NewTime(time.Unix(1700000000, 0))
+	newQueue := func(uid common_info.QueueID) *resource_share.QueueAttributes {
+		return &resource_share.QueueAttributes{
+			UID:               uid,
+			Name:              string(uid),
+			CreationTimestamp: created,
+		}
+	}
+	a, b := newQueue("queue-a"), newQueue("queue-b")
+	total := resource_share.EmptyResourceQuantities()
+
+	aBeforeB := GetQueueOrderResult(a, b, nil, nil, nil, nil, nil, nil, total, nil, false)
+	bBeforeA := GetQueueOrderResult(b, a, nil, nil, nil, nil, nil, nil, total, nil, false)
+
+	assert.Equal(t, -bBeforeA, aBeforeB,
+		"ordering (a, b) gave %d and ordering (b, a) gave %d; swapping the queues must flip the result", aBeforeB, bBeforeA)
+	assert.NotZero(t, aBeforeB, "tied queues need a deterministic order")
 }
