@@ -121,3 +121,42 @@ func TestDivide(t *testing.T) {
 		})
 	}
 }
+
+// Divide must give the same shares for the same queues whatever order they are passed in. The proportion plugin
+// builds its queue slice by ranging over a map, so the order differs from session to session.
+func TestDivideDoesNotDependOnQueueOrder(t *testing.T) {
+	newQueues := func() map[string]*Queue {
+		return map[string]*Queue{
+			"q0": {ID: "q0", CreationTimestamp: time.Unix(0, 0), Deserved: 2, MaxAllowed: Unlimited, OverQuotaWeight: 1, Request: 4},
+			"q1": {ID: "q1", CreationTimestamp: time.Unix(1, 0), Deserved: 0, MaxAllowed: Unlimited, OverQuotaWeight: 3, Request: 2},
+			"q2": {ID: "q2", CreationTimestamp: time.Unix(2, 0), Deserved: 1, MaxAllowed: Unlimited, OverQuotaWeight: 2, Request: 6},
+		}
+	}
+	orders := [][]string{
+		{"q0", "q1", "q2"}, {"q0", "q2", "q1"}, {"q1", "q0", "q2"},
+		{"q1", "q2", "q0"}, {"q2", "q0", "q1"}, {"q2", "q1", "q0"},
+	}
+	var first map[string]float64
+	for _, order := range orders {
+		byID := newQueues()
+		queues := make([]*Queue, 0, len(order))
+		for _, id := range order {
+			queues = append(queues, byID[id])
+		}
+		Divide(7, 0, queues)
+		got := map[string]float64{}
+		for id, q := range byID {
+			got[id] = q.FairShare
+		}
+		if first == nil {
+			first = got
+			continue
+		}
+		for id, share := range got {
+			if share != first[id] {
+				t.Errorf("order %v: fair shares %v differ from %v", order, got, first)
+				break
+			}
+		}
+	}
+}
